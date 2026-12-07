@@ -248,7 +248,7 @@ class MaxspectConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class MaxspectOptionsFlow(OptionsFlow):
-    """Allow owners to identify pumps when firmware metadata is unreliable."""
+    """Configure the Gyre connection, control preferences, and identification."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if (
@@ -259,10 +259,16 @@ class MaxspectOptionsFlow(OptionsFlow):
         ):
             return self.async_abort(reason="options_not_supported")
         models = {-1: "Automatic", 0: "XF330CE", 1: "XF350CE"}
-        schema = {
+        schema: dict[vol.Marker, Any] = {
+            vol.Required(
+                CONF_HOST,
+                default=(user_input or {}).get(CONF_HOST, self.config_entry.data[CONF_HOST]),
+            ): vol.All(str, vol.Strip, vol.Length(min=1)),
+        }
+        schema.update({
                 vol.Required(key, default=self.config_entry.options.get(key, -1)): vol.In(models)
                 for key in ("model_a", "model_b")
-        }
+        })
         schema[vol.Required("local_control", default=self.config_entry.options.get("local_control", DEFAULT_LOCAL_CONTROL))] = bool
         schema[vol.Optional("device_mac", default=self.config_entry.options.get("device_mac", ""))] = vol.Any(
             "", vol.Match(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"),
@@ -277,7 +283,36 @@ class MaxspectOptionsFlow(OptionsFlow):
                 _LOGGER.warning("Invalid Gyre options: %s", err)
                 errors["base"] = "invalid_options"
             else:
-                return self.async_create_entry(title="", data=validated)
+                host = validated.pop(CONF_HOST)
+                if host != self.config_entry.data[CONF_HOST]:
+                    port = self.config_entry.data.get(CONF_PORT, DEFAULT_PORT)
+                    if any(
+                        entry.entry_id != self.config_entry.entry_id
+                        and entry.data.get(CONF_HOST) == host
+                        and entry.data.get(CONF_PORT, DEFAULT_PORT) == port
+                        for entry in self.hass.config_entries.async_entries(DOMAIN)
+                    ):
+                        errors["base"] = "already_configured"
+                    else:
+                        client = MaxspectClient(host=host, port=port, polling=False)
+                        try:
+                            await client.async_validate_connection()
+                        except (MaxspectConnectionError, OSError) as err:
+                            _LOGGER.warning("Cannot connect to updated Gyre host %s: %s", host, err)
+                            errors["base"] = "cannot_connect"
+                    if not errors:
+                        # Save both together so the update listener reloads only once.
+                        self.hass.config_entries.async_update_entry(
+                            self.config_entry,
+                            data={**self.config_entry.data, CONF_HOST: host},
+                            options=validated,
+                            unique_id=(
+                                self.config_entry.unique_id
+                                or self.config_entry.data[CONF_HOST]
+                            ),
+                        )
+                if not errors:
+                    return self.async_create_entry(title="", data=validated)
         return self.async_show_form(
             step_id="init",
             data_schema=data_schema,

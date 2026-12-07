@@ -167,6 +167,37 @@ class TestUnload:
         await hass.async_block_till_done()
         assert gyre_config_entry.state is ConfigEntryState.LOADED
 
+    async def test_configure_host_reloads_once_and_preserves_entities(
+        self, hass: HomeAssistant, mock_maxspect_client: MagicMock,
+        mock_gizwits_cloud: AsyncMock, gyre_config_entry: MockConfigEntry,
+    ) -> None:
+        await setup_integration(hass, gyre_config_entry)
+        registry = er.async_get(hass)
+        before = {
+            entry.entity_id: (entry.id, entry.unique_id, entry.device_id)
+            for entry in er.async_entries_for_config_entry(registry, gyre_config_entry.entry_id)
+        }
+        flow = await hass.config_entries.options.async_init(gyre_config_entry.entry_id)
+        with patch(
+            "custom_components.maxspect.coordinator.MaxspectClient",
+            return_value=mock_maxspect_client,
+        ) as client_cls, patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload,
+        ) as reload_entry:
+            result = await hass.config_entries.options.async_configure(
+                flow["flow_id"], {"host": "192.168.1.182", "model_a": 1},
+            )
+            await hass.async_block_till_done()
+
+        assert result["type"] == "create_entry"
+        reload_entry.assert_awaited_once_with(gyre_config_entry.entry_id)
+        client_cls.assert_called_once_with(host="192.168.1.182", port=12416, polling=True)
+        assert gyre_config_entry.state is ConfigEntryState.LOADED
+        assert before == {
+            entry.entity_id: (entry.id, entry.unique_id, entry.device_id)
+            for entry in er.async_entries_for_config_entry(registry, gyre_config_entry.entry_id)
+        }
+
 
 # ---------------------------------------------------------------------------
 # Entity registration verification

@@ -17,6 +17,7 @@ import pytest
 pytestmark = pytest.mark.integration
 
 from homeassistant import config_entries
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -64,6 +65,94 @@ def _bypass_setup_entry():
         return_value=MagicMock(),
     ):
         yield
+
+
+class TestOptionsHost:
+
+    @pytest.mark.parametrize("unique_id", ["192.168.1.100:12416", None])
+    async def test_host_change_preserves_identity_and_settings(
+        self, hass: HomeAssistant, mock_maxspect_client: MagicMock, unique_id: str | None,
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=GYRE_CONFIG_DATA,
+            unique_id=unique_id,
+            options={"model_a": 0, "model_b": 1, "local_control": False},
+        )
+        entry.add_to_hass(hass)
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        assert flow["data_schema"]({})[CONF_HOST] == GYRE_CONFIG_DATA[CONF_HOST]
+
+        with patch(
+            "custom_components.maxspect.config_flow.MaxspectClient",
+            return_value=mock_maxspect_client,
+        ) as client_cls:
+            result = await hass.config_entries.options.async_configure(
+                flow["flow_id"], {CONF_HOST: "192.168.1.182"},
+            )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.data == {**GYRE_CONFIG_DATA, CONF_HOST: "192.168.1.182"}
+        assert entry.unique_id == (unique_id or GYRE_CONFIG_DATA[CONF_HOST])
+        assert entry.options["model_a"] == 0
+        assert entry.options["model_b"] == 1
+        assert entry.options["local_control"] is False
+        assert CONF_HOST not in entry.options
+        client_cls.assert_called_once_with(
+            host="192.168.1.182", port=DEFAULT_PORT, polling=False,
+        )
+        mock_maxspect_client.async_validate_connection.assert_awaited_once()
+
+    async def test_unreachable_host_does_not_change_entry(
+        self, hass: HomeAssistant, gyre_config_entry: MockConfigEntry,
+        mock_maxspect_client: MagicMock,
+    ) -> None:
+        gyre_config_entry.add_to_hass(hass)
+        mock_maxspect_client.async_validate_connection.side_effect = (
+            MaxspectConnectionError("Connection refused")
+        )
+        flow = await hass.config_entries.options.async_init(gyre_config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            flow["flow_id"], {CONF_HOST: "192.168.1.182", "model_a": 1},
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "cannot_connect"}
+        assert result["data_schema"]({})[CONF_HOST] == "192.168.1.182"
+        assert gyre_config_entry.data == GYRE_CONFIG_DATA
+        assert not gyre_config_entry.options
+
+    async def test_duplicate_host_is_rejected(
+        self, hass: HomeAssistant, gyre_config_entry: MockConfigEntry,
+        mock_maxspect_client: MagicMock,
+    ) -> None:
+        gyre_config_entry.add_to_hass(hass)
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={**GYRE_CONFIG_DATA, CONF_HOST: "192.168.1.182"},
+            unique_id="another-pump",
+        ).add_to_hass(hass)
+        flow = await hass.config_entries.options.async_init(gyre_config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            flow["flow_id"], {CONF_HOST: "192.168.1.182"},
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "already_configured"}
+        assert gyre_config_entry.data == GYRE_CONFIG_DATA
+        mock_maxspect_client.async_validate_connection.assert_not_awaited()
+
+    async def test_unchanged_host_does_not_open_validation_connection(
+        self, hass: HomeAssistant, gyre_config_entry: MockConfigEntry,
+        mock_maxspect_client: MagicMock,
+    ) -> None:
+        gyre_config_entry.add_to_hass(hass)
+        flow = await hass.config_entries.options.async_init(gyre_config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"model_a": 1},
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert gyre_config_entry.data == GYRE_CONFIG_DATA
+        assert gyre_config_entry.options["model_a"] == 1
+        mock_maxspect_client.async_validate_connection.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

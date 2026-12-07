@@ -165,6 +165,14 @@ successfully authenticated using the United States region.
 4. Enter the **device IP address** (and optionally port)
 5. Enter your **Gizwits / Syna-G+ app credentials** (username, password, region)
 
+To change an existing Gyre's IP address, go to **Settings** → **Devices &
+Services** → **Maxspect** → **Configure** and edit **Device IP address or
+hostname**. The integration checks the new connection before saving, then
+reloads automatically while preserving existing entities and automations.
+The IP address (or hostname) is required for LAN access; the optional MAC
+address only populates device information and cannot replace it. A DHCP
+reservation in your router helps keep the pump's IP address stable.
+
 #### Feeding and diagnostics
 
 The **Start feeding pause** button uses the duration stored on the controller.
