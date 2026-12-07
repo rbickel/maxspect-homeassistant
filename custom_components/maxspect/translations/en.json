@@ -46,9 +46,10 @@
   "options": {
     "step": {
       "init": {
-        "title": "Pump models",
-        "description": "Select the model printed on each pump if automatic identification is incorrect. This only changes identification in Home Assistant.",
+        "title": "Gyre settings",
+        "description": "Update the device IP address if it changes on your network. The MAC address is optional identification metadata, not a connection address. Pump model overrides only change identification in Home Assistant. Saving changes reloads the integration.",
         "data": {
+          "host": "Device IP address or hostname",
           "model_a": "Pump A model",
           "model_b": "Pump B model",
           "local_control": "Use confirmed LAN control (default; cloud fallback)",
@@ -57,7 +58,11 @@
         }
       }
     },
-    "error": {"invalid_options": "Check the pump models and the device MAC address."},
+    "error": {
+      "invalid_options": "Check the device address, pump models, and device MAC address.",
+      "cannot_connect": "Failed to connect to the device at the new address. Check the IP address and ensure the device is on the same network.",
+      "already_configured": "Another Maxspect entry already uses this address and port."
+    },
     "abort": {"options_not_supported": "These options are available for Gyre controllers only."}
   },
   "entity": {
